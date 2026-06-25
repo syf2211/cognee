@@ -128,3 +128,14 @@ MCP server and Frontend:
 ## CI Mirrors Local Commands
 
 Our GitHub Actions run the same ruff checks and pytest suites shown above (`.github/workflows/basic_tests.yml` and related workflows). Use the commands in this document locally to minimize CI surprises.
+
+## Cursor Cloud specific instructions
+
+The environment is pre-provisioned (the startup update script runs `uv sync --dev --all-extras` and a guarded frontend `npm install`). Standard commands are in the sections above; the notes below are the non-obvious caveats discovered while setting up the cloud VM.
+
+- **`uv` lives at `~/.local/bin`.** It is installed into the snapshot but is not always on `PATH`; prefix shells with `export PATH="$HOME/.local/bin:$PATH"` (or call `~/.local/bin/uv`) before any `uv ...` command.
+- **System build deps for the `postgres` extra are already installed** (`libpq-dev`, `python3.12-dev`, `build-essential`). They are only needed because `uv sync --all-extras` builds `psycopg2` from source; the default sqlite/lancedb/kuzu stack needs no external services.
+- **An LLM provider key is required for the real memory pipeline.** `cognify` / `search` / `remember` / `recall` (and even `add`) run a startup LLM connection test and fail with the placeholder `LLM_API_KEY="your_api_key"` from `.env.template`. Set a real `LLM_API_KEY` in `.env`, or set `COGNEE_SKIP_CONNECTION_TEST=true` to exercise ingestion-only flows (`cognee-cli add`, dataset listing) without an LLM call.
+- **Unit tests are slow (~11 min) and not fully isolated.** `uv run pytest cognee/tests/unit/` spends minutes on subprocess-timeout tests around the 16–20% mark (this is normal, not a hang). ~10 retrieval tests under `cognee/tests/unit/modules/retrieval/` make real OpenAI calls and only pass with a valid `LLM_API_KEY`; they fail (not error) without one. Integration tests likewise need provider keys.
+- **Run the dev stack as separate long-lived processes** (don't use `cognee-cli -ui`, which needs Docker for the MCP container and Docker is not installed): backend `uv run python -m cognee.api.client` on `:8000` (root `/` returns the hello-world JSON, `/health` is the readiness probe, Swagger at `/docs`), and frontend `cd cognee-frontend && NEXT_PUBLIC_BACKEND_API_URL=http://localhost:8000 npm run dev` on `:3000`. The frontend login is pre-filled with `default_user@example.com` and signs in against the local backend.
+- **Frontend lint is broken on Next.js 16:** the `npm run lint` script (`next lint`) was removed in Next 16 and errors out; `npx eslint .` over-reports because it is not scoped. The frontend is an optional WIP component — rely on the dev server / `next build` to validate it.
